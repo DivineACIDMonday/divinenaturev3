@@ -1,0 +1,459 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Naturschutz Karte</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=IM+Fell+English&family=Cormorant+Garamond:wght@400;600&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css"/>
+<style>
+*, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+:root {
+  --ink: #1a1410;
+  --parchment: #f2ead8;
+  --forest: #3d5a3e;
+  --stand-color: #7a3b1e;
+  --paper-shadow: 2px 3px 8px rgba(26,20,16,0.22);
+}
+html, body {
+  height: 100%; width: 100%;
+  background: var(--parchment);
+  font-family: 'Cormorant Garamond', Georgia, serif;
+  color: var(--ink);
+  overflow: hidden;
+  /* prevent iOS bounce */
+  position: fixed;
+}
+#map {
+  position: absolute; inset: 0;
+  width: 100%; height: 100%;
+  z-index: 1;
+  /* fix iOS touch lag */
+  -webkit-overflow-scrolling: touch;
+}
+
+/* ── compass ── */
+#compass {
+  position: fixed; top: 16px; right: 16px;
+  width: 76px; height: 76px;
+  z-index: 1000;
+  filter: drop-shadow(var(--paper-shadow));
+  /* keep above map tiles */
+  pointer-events: none;
+}
+
+/* ── button ── */
+#locate-btn {
+  position: fixed;
+  bottom: max(28px, env(safe-area-inset-bottom, 28px));
+  left: 50%; transform: translateX(-50%);
+  z-index: 1000;
+  background: var(--ink); color: var(--parchment);
+  font-family: 'IM Fell English', Georgia, serif;
+  font-size: 14px; letter-spacing: 0.2em; text-transform: uppercase;
+  border: none;
+  /* bigger tap target for mobile */
+  padding: 16px 40px;
+  cursor: pointer;
+  box-shadow: var(--paper-shadow);
+  transition: background 0.2s;
+  white-space: nowrap;
+  /* prevent iOS callout on long press */
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  touch-action: manipulation;
+}
+#locate-btn:active { opacity: 0.8; }
+#locate-btn.loading { background: var(--forest); pointer-events: none; }
+
+/* ── legend ── */
+#legend {
+  position: fixed;
+  bottom: max(28px, env(safe-area-inset-bottom, 28px));
+  left: 16px;
+  z-index: 1000;
+  background: rgba(242,234,216,0.95);
+  border: 1px solid rgba(26,20,16,0.22);
+  padding: 10px 13px;
+  box-shadow: var(--paper-shadow);
+  font-size: 11px; line-height: 2.2; letter-spacing: 0.04em;
+}
+.leg-row { display: flex; align-items: center; gap: 7px; }
+.swatch { width: 16px; height: 10px; border: 1.5px solid; flex-shrink: 0; }
+.swatch.reserve  { background: rgba(74,124,63,0.1); border-color: #4a7c3f; border-style: dashed; }
+.swatch.national { background: rgba(42,95,74,0.1); border-color: #2a5f4a; border-style: solid; }
+.swatch.stand    { background: var(--stand-color); border-color: var(--stand-color); border-radius: 50%; width: 9px; height: 9px; }
+
+/* ── status bar ── */
+#status {
+  position: fixed;
+  top: max(16px, env(safe-area-inset-top, 16px));
+  left: 50%; transform: translateX(-50%);
+  z-index: 1000;
+  background: rgba(242,234,216,0.96);
+  border: 1px solid rgba(26,20,16,0.2);
+  padding: 6px 14px;
+  font-size: 11px; letter-spacing: 0.07em;
+  box-shadow: var(--paper-shadow);
+  pointer-events: none;
+  opacity: 0; transition: opacity 0.3s;
+  white-space: nowrap;
+  max-width: 80vw; overflow: hidden; text-overflow: ellipsis;
+}
+#status.visible { opacity: 1; }
+
+/* ── loading bar ── */
+#loading-bar {
+  position: fixed; top: 0; left: 0; right: 0; height: 3px;
+  background: var(--forest);
+  transform: scaleX(0); transform-origin: left;
+  transition: transform 0.5s ease; z-index: 2000;
+}
+#loading-bar.active { transform: scaleX(0.65); }
+#loading-bar.done   { transform: scaleX(1); transition: transform 0.2s; }
+
+/* ── leaflet overrides ── */
+.leaflet-tooltip {
+  background: var(--parchment) !important;
+  border: 1px solid var(--ink) !important;
+  border-radius: 0 !important;
+  font-family: 'Cormorant Garamond', Georgia, serif !important;
+  font-size: 13px !important; color: var(--ink) !important;
+  box-shadow: var(--paper-shadow) !important;
+  padding: 5px 10px !important;
+}
+.leaflet-control-attribution {
+  font-family: 'Cormorant Garamond', serif !important;
+  font-size: 10px !important;
+  background: rgba(242,234,216,0.85) !important;
+}
+.leaflet-control-zoom a {
+  background: rgba(242,234,216,0.95) !important;
+  color: var(--ink) !important;
+  border-color: rgba(26,20,16,0.25) !important;
+  /* bigger on mobile */
+  width: 34px !important; height: 34px !important;
+  line-height: 34px !important; font-size: 18px !important;
+}
+/* move zoom to not overlap compass */
+.leaflet-top.leaflet-right { top: 106px !important; right: 16px !important; }
+</style>
+</head>
+<body>
+
+<div id="loading-bar"></div>
+<div id="map"></div>
+<div id="status"></div>
+
+<svg id="compass" viewBox="0 0 100 100" xmlns="http://www.w3.org/2000/svg">
+  <circle cx="50" cy="50" r="46" fill="rgba(242,234,216,0.94)" stroke="#1a1410" stroke-width="1.5"/>
+  <circle cx="50" cy="50" r="40" fill="none" stroke="#1a1410" stroke-width="0.4" stroke-dasharray="2,5"/>
+  <text x="50" y="16"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="12" fill="#1a1410" font-weight="bold">N</text>
+  <text x="50" y="91"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">S</text>
+  <text x="89" y="54"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">O</text>
+  <text x="11" y="54"  text-anchor="middle" font-family="'IM Fell English',Georgia,serif" font-size="10" fill="#1a1410">W</text>
+  <polygon points="50,22 46.5,50 50,57 53.5,50" fill="#8b1a1a"/>
+  <polygon points="50,78 46.5,50 50,57 53.5,50" fill="#1a1410"/>
+  <circle cx="50" cy="50" r="3.5" fill="#1a1410"/>
+  <circle cx="50" cy="50" r="1.5" fill="rgba(242,234,216,0.9)"/>
+</svg>
+
+<div id="legend">
+  <div class="leg-row"><div class="swatch reserve"></div> Naturschutzgebiet</div>
+  <div class="leg-row"><div class="swatch national"></div> Nationalpark / Biosphäre</div>
+  <div class="leg-row"><div class="swatch stand"></div> Jagd-Hochstand</div>
+</div>
+
+<button id="locate-btn">⊕ Standort bestimmen</button>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script>
+
+// ── map ──
+const map = L.map('map', {
+  center: [51.1657, 10.4515],
+  zoom: 8,
+  zoomControl: true,
+  // better touch handling on Android
+  tap: false,
+  tapTolerance: 15,
+});
+
+L.tileLayer('https://{s}.basemaps.cartocdn.com/rastertiles/voyager/{z}/{x}/{y}{r}.png', {
+  attribution: '© <a href="https://www.openstreetmap.org/copyright">OSM</a> © <a href="https://carto.com/">CARTO</a>',
+  subdomains: 'abcd',
+  maxZoom: 19,
+  // request retina tiles on high-DPI screens
+  detectRetina: true,
+}).addTo(map);
+
+const protectedLayer = L.layerGroup().addTo(map);
+const standsLayer    = L.layerGroup().addTo(map);
+let   userMarker     = null;
+
+// ── ui helpers ──
+const loadingBar = document.getElementById('loading-bar');
+const statusEl   = document.getElementById('status');
+let   statusTimer = null;
+
+function showStatus(msg, duration) {
+  statusEl.textContent = msg;
+  statusEl.classList.add('visible');
+  clearTimeout(statusTimer);
+  if (duration > 0) statusTimer = setTimeout(() => statusEl.classList.remove('visible'), duration);
+}
+function barStart() {
+  loadingBar.classList.remove('done');
+  loadingBar.classList.add('active');
+}
+function barDone() {
+  loadingBar.classList.add('done');
+  setTimeout(() => loadingBar.classList.remove('active', 'done'), 500);
+}
+
+// ── Overpass — three endpoints, first working wins ──
+const ENDPOINTS = [
+  'https://overpass.private.coffee/api/interpreter',
+  'https://overpass.kumi.systems/api/interpreter',
+  'https://overpass-api.de/api/interpreter',
+];
+
+async function overpassFetch(query) {
+  let lastErr;
+  for (const url of ENDPOINTS) {
+    try {
+      const fetchPromise = fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'data=' + encodeURIComponent(query),
+      });
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 32000)
+      );
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      if (res.status === 429) { lastErr = '429 rate limit'; console.warn('Rate limited:', url); continue; }
+      if (!res.ok) { lastErr = 'HTTP ' + res.status; console.warn('Bad status:', url, res.status); continue; }
+      const data = await res.json();
+      if (data && Array.isArray(data.elements)) return data;
+    } catch(e) {
+      lastErr = e.message;
+      console.warn('Endpoint failed:', url, e.message);
+    }
+  }
+  throw new Error('Overpass nicht erreichbar: ' + lastErr);
+}
+
+// ── viewport fetch with dedup ──
+let fetchTimer   = null;
+let lastBboxKey  = '';
+let fetching     = false;
+
+function scheduleFetch() {
+  clearTimeout(fetchTimer);
+  fetchTimer = setTimeout(fetchViewport, 800);
+}
+
+async function fetchViewport() {
+  if (fetching) return;
+
+  const z = map.getZoom();
+  if (z < 9) {
+    showStatus('Weiter reinzoomen um Daten zu laden (Stufe 9+)', 0);
+    return;
+  }
+  statusEl.classList.remove('visible');
+
+  const b = map.getBounds();
+  // round to 3 decimals — avoids refetch on tiny pan
+  const s = b.getSouth().toFixed(3);
+  const w = b.getWest().toFixed(3);
+  const n = b.getNorth().toFixed(3);
+  const e = b.getEast().toFixed(3);
+  const key = `${s},${w},${n},${e}`;
+  if (key === lastBboxKey) return;
+  lastBboxKey = key;
+
+  fetching = true;
+  barStart();
+  showStatus('Lade Daten…', 0);
+
+  const bbox = `${s},${w},${n},${e}`;
+
+  // FIX: add way["boundary"="national_park"] and node for hunting stands as ways too
+  const query = `[out:json][timeout:30];(
+    relation["boundary"="protected_area"](${bbox});
+    relation["leisure"="nature_reserve"](${bbox});
+    relation["boundary"="national_park"](${bbox});
+    way["leisure"="nature_reserve"](${bbox});
+    way["boundary"="protected_area"](${bbox});
+    way["boundary"="national_park"](${bbox});
+    node["man_made"="hunting_stand"](${bbox});
+    way["man_made"="hunting_stand"](${bbox});
+  );out geom qt;`;
+
+  try {
+    const data = await overpassFetch(query);
+    const els  = data.elements || [];
+    renderElements(els);
+    const areas  = els.filter(e => e.tags?.man_made !== 'hunting_stand').length;
+    const stands = els.filter(e => e.tags?.man_made === 'hunting_stand').length;
+    showStatus(`${areas} Schutzgebiete · ${stands} Hochstände`, 3000);
+  } catch(e) {
+    console.error(e);
+    showStatus('Ladefehler — erneut versuchen', 5000);
+    // reset bbox key so retry is possible on next move
+    lastBboxKey = '';
+  }
+
+  barDone();
+  fetching = false;
+}
+
+// ── stand icon ──
+const standIcon = L.divIcon({
+  className: '',
+  iconSize: [16, 22], iconAnchor: [8, 22],
+  html: `<svg width="16" height="22" viewBox="0 0 16 22" xmlns="http://www.w3.org/2000/svg">
+    <polygon points="3,7 8,1 13,7" fill="#5c2a10"/>
+    <rect x="4" y="7" width="8" height="5" fill="#9b4e28"/>
+    <rect x="6" y="8.2" width="2.5" height="2.5" fill="rgba(242,234,216,0.8)"/>
+    <rect x="2" y="12" width="12" height="2.5" fill="#7a3b1e"/>
+    <line x1="4"  y1="14.5" x2="1.5"  y2="22" stroke="#7a3b1e" stroke-width="1.8" stroke-linecap="round"/>
+    <line x1="12" y1="14.5" x2="14.5" y2="22" stroke="#7a3b1e" stroke-width="1.8" stroke-linecap="round"/>
+  </svg>`
+});
+
+// ── render ──
+function renderElements(elements) {
+  protectedLayer.clearLayers();
+  standsLayer.clearLayers();
+
+  elements.forEach(el => {
+    const tags = el.tags || {};
+    const name = tags.name || tags['name:de'] || tags['name:en'] || '';
+
+    // ── hunting stands ──
+    if (tags.man_made === 'hunting_stand') {
+      if (el.type === 'node' && el.lat != null) {
+        L.marker([el.lat, el.lon], { icon: standIcon })
+          .bindTooltip('Hochstand' + (name ? ': ' + name : ''), { direction: 'top', offset: [0, -20] })
+          .addTo(standsLayer);
+      }
+      // way-based stands: use centroid
+      if (el.type === 'way' && el.geometry && el.geometry.length > 0) {
+        const lats = el.geometry.map(p => p.lat);
+        const lons = el.geometry.map(p => p.lon);
+        const clat = lats.reduce((a,b) => a+b, 0) / lats.length;
+        const clon = lons.reduce((a,b) => a+b, 0) / lons.length;
+        L.marker([clat, clon], { icon: standIcon })
+          .bindTooltip('Hochstand' + (name ? ': ' + name : ''), { direction: 'top', offset: [0, -20] })
+          .addTo(standsLayer);
+      }
+      return;
+    }
+
+    // ── classify protection level ──
+    const isNational =
+      tags.boundary === 'national_park' ||
+      tags.leisure  === 'national_park' ||
+      (tags.protect_class && parseInt(tags.protect_class) <= 2);
+
+    const styleOpts = isNational ? {
+      color: '#2a5f4a', weight: 3,
+      fillColor: '#2a5f4a', fillOpacity: 0.08,
+      dashArray: null, interactive: true,
+    } : {
+      color: '#4a7c3f', weight: 2,
+      fillColor: '#4a7c3f', fillOpacity: 0.06,
+      dashArray: '7,5', interactive: true,
+    };
+
+    const tip = name
+      ? name
+      : (isNational ? 'Nationalpark / Biosphäre' : 'Naturschutzgebiet');
+
+    function addPoly(coords) {
+      if (!coords || coords.length < 3) return;
+      L.polygon(coords, styleOpts)
+        .bindTooltip(tip, { sticky: true })
+        .addTo(protectedLayer);
+    }
+
+    if (el.type === 'way' && el.geometry) {
+      addPoly(el.geometry.map(p => [p.lat, p.lon]));
+    }
+
+    if (el.type === 'relation' && el.members) {
+      // FIX: handle both outer and unlabeled roles (some OSM data has role='')
+      el.members.forEach(m => {
+        if (m.type === 'way' && m.geometry && m.role !== 'inner') {
+          addPoly(m.geometry.map(p => [p.lat, p.lon]));
+        }
+      });
+    }
+  });
+}
+
+// ── locate button ──
+const btn = document.getElementById('locate-btn');
+
+btn.addEventListener('click', () => {
+  if (!navigator.geolocation) {
+    showStatus('GPS niet beschikbaar in deze browser', 4000);
+    return;
+  }
+  btn.classList.add('loading');
+  btn.textContent = '…';
+
+  navigator.geolocation.getCurrentPosition(
+    pos => {
+      const { latitude: lat, longitude: lng, accuracy } = pos.coords;
+
+      if (userMarker) map.removeLayer(userMarker);
+
+      const locIcon = L.divIcon({
+        className: '',
+        iconSize: [26, 26], iconAnchor: [13, 13],
+        html: `<svg width="26" height="26" viewBox="0 0 26 26" xmlns="http://www.w3.org/2000/svg">
+          <circle cx="13" cy="13" r="12" fill="rgba(242,234,216,0.93)" stroke="#1a1410" stroke-width="1.5"/>
+          <circle cx="13" cy="13" r="6" fill="#1a1410"/>
+          <circle cx="13" cy="13" r="2.5" fill="rgba(242,234,216,0.9)"/>
+        </svg>`
+      });
+
+      userMarker = L.marker([lat, lng], { icon: locIcon, zIndexOffset: 2000 })
+        .addTo(map)
+        .bindTooltip(`Ihr Standort · ±${Math.round(accuracy)} m`, {
+          direction: 'top', offset: [0, -12], permanent: false,
+        });
+
+      // fly then trigger data load for new location
+      map.flyTo([lat, lng], 13, { duration: 1.4, easeLinearity: 0.28 });
+
+      btn.classList.remove('loading');
+      btn.textContent = '⊕ Standort bestimmen';
+    },
+    err => {
+      btn.classList.remove('loading');
+      btn.textContent = '⊕ Standort bestimmen';
+      const msgs = {
+        1: 'GPS verweigert — im Browser erlauben.',
+        2: 'Standort nicht verfügbar.',
+        3: 'GPS-Zeitüberschreitung.',
+      };
+      showStatus(msgs[err.code] || 'GPS-Fehler.', 5000);
+    },
+    { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 }
+  );
+});
+
+// ── init ──
+map.on('moveend zoomend', scheduleFetch);
+scheduleFetch();
+
+</script>
+</body>
+</html>
